@@ -37,7 +37,7 @@ official scripts/package.sh, then builds selector and packs every
 boot-<ram>gb.img into <output-dir>/dualboot/.
 
 Required:
-  --partition-gib N       GPT partition size reserved for macOS 'unixnu' (GiB, >= 64)
+  --partition-gib N       GPT partition size reserved for macOS 'unixnu' (GiB, >= 64; decimal values resolving to whole MiB are accepted)
 
 Optional:
   --data-gib N            Data seed GiB (default: partition - 20)
@@ -120,8 +120,8 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if [ -z "$PARTITION_GIB" ] || ! [[ "$PARTITION_GIB" =~ ^[0-9]+$ ]] || [ "$PARTITION_GIB" -lt 64 ]; then
-  echo "error: --partition-gib expects an integer >= 64 GiB" >&2
+if [ -z "$PARTITION_GIB" ] || ! [[ "$PARTITION_GIB" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk -v p="$PARTITION_GIB" 'BEGIN { exit !((p + 0) >= 64) }'; then
+  echo "error: --partition-gib expects a decimal GiB value >= 64" >&2
   usage >&2
   exit 2
 fi
