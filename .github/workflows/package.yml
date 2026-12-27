@@ -1,8 +1,8 @@
 name: package-dualboot
-# Adapted from UniXNU/UniXNU-sheng .github/workflows/package.yml
-# (2026-12-23 main, commit 7ef60815836d540da312697b89712956094d2a77) with a
-# user-selected macOS unixnu partition size and DualBooter combined images.
-# macos_partition_gib must be an integer >= 64 GiB; default is 128 GiB.
+# Workspace build of Sheng-XNU-DualBooter, pinned to the official
+# UniXNU-sheng v1.0.2 release and its companion commits. In addition to the
+# upstream DualBooter outputs, the macOS 16k / 12gb run produces the
+# partition-sized unixnu root image for first installation.
 
 # scripts/package.sh of this repository on a macOS runner, with UniXNU, NativeMetal
 # and uefi-sheng checkouts beside it. Works zero-config on forks: uses public default
@@ -75,25 +75,12 @@ jobs:
         id: refs
         env:
           INPUT_UNIXNU_REF: ${{ inputs.unixnu_ref }}
-          BRANCH_NAME: ${{ github.ref_name }}
           OS_INPUT: ${{ inputs.os }}
           PAGE_INPUT: ${{ inputs.page_size }}
         run: |
-          resolve_ref() {
-            local repo="$1"
-            local override="$2"
-            if [ -n "$override" ]; then
-              echo "$override"
-              return
-            fi
-            if [ -n "$BRANCH_NAME" ] && git ls-remote --exit-code --heads "https://github.com/$repo.git" "$BRANCH_NAME" >/dev/null 2>&1; then
-              echo "$BRANCH_NAME"
-            else
-              echo "main"
-            fi
-          }
-          UNIXNU_REF=$(resolve_ref "UniXNU/UniXNU" "$INPUT_UNIXNU_REF")
-          NATIVEMETAL_REF=$(resolve_ref "UniXNU/NativeMetal" "")
+          # Official v1.0.2 companion pins (configs/companion-pins.toml).
+          UNIXNU_REF="${INPUT_UNIXNU_REF:-e839161d2405ef2fcb4bea26ba72e6203aabc1bf}"
+          NATIVEMETAL_REF="6e484f522ef620d1fa93a58a32f3f27ea054b43e"
           EFFECTIVE_PAGE="$PAGE_INPUT"
           case "$OS_INPUT" in
             macos)
@@ -130,11 +117,11 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
-      - name: Check out latest UniXNU-sheng
+      - name: Check out UniXNU-sheng v1.0.2
         uses: actions/checkout@v4
         with:
           repository: UniXNU/UniXNU-sheng
-          ref: main
+          ref: v1.0.2
           path: device
           submodules: recursive
       - uses: actions/checkout@v4
@@ -394,3 +381,31 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           path: dualboot-images/
+
+      - name: build macOS unixnu root image
+        if: inputs.os == 'macos' && inputs.page_size == '16k' && inputs.ram == '12gb'
+        env:
+          MACOS_PARTITION_GIB: ${{ inputs.macos_partition_gib }}
+        run: |
+          python3 --version
+          df -h .
+          python3 tools/make_unixnu_root.py \
+            --unixnu UniXNU \
+            --device device \
+            --os macos-27 \
+            --partition-gib "$MACOS_PARTITION_GIB" \
+            --output unixnu-root.img
+          ls -lh unixnu-root.img
+          shasum -a 256 unixnu-root.img | tee unixnu-root.img.sha256
+
+      - name: unixnu root image
+        if: inputs.os == 'macos' && inputs.page_size == '16k' && inputs.ram == '12gb'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unixnu-root-macos-16k-${{ inputs.macos_partition_gib }}gib
+          retention-days: 2
+          compression-level: 1
+          if-no-files-found: error
+          path: |
+            unixnu-root.img
+            unixnu-root.img.sha256
