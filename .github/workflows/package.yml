@@ -147,11 +147,31 @@ jobs:
         env:
           MACOS_PARTITION_GIB: ${{ inputs.macos_partition_gib }}
           INPUT_DATA_GIB: ${{ inputs.data_size_gib }}
+          # Last 4096-byte LBA of userdata on the attached 12 GB + 512 GB
+          # device: first LBA 3094592 + (0x77AD3BB000 / 4096) - 1.
+          # Upstream board.toml only describes a 232.36 GiB reference range.
+          DEVICE_USERDATA_LAST_LBA: "128584698"
         run: |
           if ! [[ "$MACOS_PARTITION_GIB" =~ ^[0-9]+$ ]] || [ "$MACOS_PARTITION_GIB" -lt 64 ]; then
             echo "::error::macos_partition_gib must be an integer >= 64 GiB, got '$MACOS_PARTITION_GIB'" >&2
             exit 1
           fi
+          python3 - <<'PY'
+          import os, pathlib, re
+          path = pathlib.Path("device/board.toml")
+          text = path.read_text()
+          last = int(os.environ["DEVICE_USERDATA_LAST_LBA"])
+          start = text.index('["userdata"]')
+          end = text.find("\n[", start + 1)
+          if end < 0:
+              raise SystemExit("userdata section has no following table")
+          section = text[start:end]
+          patched, count = re.subn(r'("last_lba"\s*=\s*)\d+', lambda m: m.group(1) + str(last), section, count=1)
+          if count != 1:
+              raise SystemExit(f"expected one last_lba in [userdata], patched {count}")
+          path.write_text(text[:start] + patched + text[end:])
+          print(f"device userdata reference last_lba -> {last}")
+          PY
           args=(device --partition-gib "$MACOS_PARTITION_GIB" \
                 --report "$RUNNER_TEMP/unixnu-patch.json" \
                 --github-output "$GITHUB_OUTPUT")
