@@ -15,6 +15,7 @@ to guess if the expected upstream layout is missing.
 from __future__ import annotations
 
 import argparse
+from decimal import Decimal, InvalidOperation
 import json
 import os
 from pathlib import Path
@@ -33,8 +34,12 @@ class PatchError(RuntimeError):
     pass
 
 
-def compute_geometry(userdata: dict, partition_gib: int) -> dict:
-    if partition_gib < MIN_PARTITION_GIB:
+def compute_geometry(userdata: dict, partition_gib) -> dict:
+    try:
+        requested = Decimal(str(partition_gib))
+    except InvalidOperation as exc:
+        raise PatchError(f"invalid partition size: {partition_gib!r}") from exc
+    if not requested.is_finite() or requested < MIN_PARTITION_GIB:
         raise PatchError(
             f"partition size {partition_gib} GiB is too small; need at least "
             f"{MIN_PARTITION_GIB} GiB (16.4 GiB root images + logs/headroom)"
@@ -51,7 +56,10 @@ def compute_geometry(userdata: dict, partition_gib: int) -> dict:
     if align <= 0:
         raise PatchError(f"lba_bytes {sector} is too large")
     end = ((last + 1) // align) * align - 1
-    size_bytes = partition_gib * GIB
+    size_value = requested * GIB
+    if size_value != size_value.to_integral_value():
+        raise PatchError("partition size is not a whole number of bytes")
+    size_bytes = int(size_value)
     if size_bytes % sector:
         raise PatchError("partition size is not aligned to lba_bytes")
     start = end + 1 - size_bytes // sector
@@ -151,19 +159,25 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
         userdata = dict(userdata)
         userdata["last_lba"] = int(last_override)
 
+    try:
+        requested = Decimal(str(partition_gib))
+    except InvalidOperation as exc:
+        raise PatchError(f"invalid partition size: {partition_gib!r}") from exc
     geometry = compute_geometry(userdata, partition_gib)
     if data_gib is None:
-        data_gib = partition_gib - ROOT_RESERVE_GIB
+        # Keep Data an integer number of GiB and retain at least the full
+        # 20 GiB reserve for the root images, logs and headroom.
+        data_gib = int(requested) - ROOT_RESERVE_GIB
     if not isinstance(data_gib, int) or isinstance(data_gib, bool):
         raise PatchError("data_gib must be an integer")
     if data_gib < MIN_DATA_GIB:
         raise PatchError(f"data_gib {data_gib} GiB is too small; need at least {MIN_DATA_GIB} GiB")
     if data_gib > 1024:
         raise PatchError("data_gib exceeds the supported maximum of 1024 GiB")
-    if partition_gib - data_gib < ROOT_RESERVE_GIB:
+    if requested - data_gib < ROOT_RESERVE_GIB:
         raise PatchError(
             f"partition {partition_gib} GiB with data_gib {data_gib} GiB leaves "
-            f"{partition_gib - data_gib} GiB, less than the {ROOT_RESERVE_GIB} GiB reserve "
+            f"{requested - data_gib} GiB, less than the {ROOT_RESERVE_GIB} GiB reserve "
             "for root images, logs and headroom"
         )
 
@@ -195,7 +209,7 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
     # Check GitHub output format early too.
     report = {
         "device_dir": str(device_dir),
-        "partition_gib": partition_gib,
+        "partition_gib": int(requested) if requested == requested.to_integral_value() else float(requested),
         "data_gib": data_gib,
         **geometry,
     }
@@ -211,7 +225,7 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("device", type=Path, help="fresh UniXNU-sheng checkout")
-    ap.add_argument("--partition-gib", type=int, required=True, help="new unixnu GPT partition size in GiB")
+    ap.add_argument("--partition-gib", required=True, help="new unixnu GPT partition size in GiB; decimal values such as 239.3525390625 are accepted")
     ap.add_argument("--data-gib", type=int, default=None,
                     help=f"Data seed size in GiB (default: partition - {ROOT_RESERVE_GIB})")
     ap.add_argument("--report", type=Path, help="write patch report JSON here")
