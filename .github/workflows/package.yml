@@ -61,8 +61,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: package-${{ github.ref }}-${{ inputs.os }}-${{ inputs.page_size }}
-  cancel-in-progress: true
+  group: package-${{ github.ref }}-${{ inputs.os }}-${{ inputs.page_size }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   package:
