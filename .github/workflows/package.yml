@@ -58,7 +58,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: package-${{ github.ref }}-${{ inputs.os }}-${{ inputs.page_size }}
@@ -402,6 +402,34 @@ jobs:
           if-no-files-found: error
           path: dualboot-images/
 
+      - name: publish boot image and installation seed to release
+        if: inputs.os == 'macos' && inputs.page_size == '16k' && inputs.ram == '12gb'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+        run: |
+          TAG="sheng-dualboot-v1.0.2-macos27.3-128gib"
+          mkdir -p release-assets
+          cp dualboot-images/boot-dualboot-12gb.img release-assets/
+          cp dualboot-images/SHA256SUMS release-assets/dualboot-SHA256SUMS.txt
+          cp dualboot-images/dualboot-build.json release-assets/
+          cp dualboot-images/unixnu-patch.json release-assets/
+          cp "$WORK_DIR/runtime/data.dbr" release-assets/installation-seed-data.dbr
+          cp "$WORK_DIR/runtime/inputs.json" release-assets/installation-seed-inputs.json
+          cat > release-assets/README.txt <<'EOF'
+          Workspace build pinned to UniXNU-sheng v1.0.2 (4cc1f37b), UniXNU e839161d, NativeMetal 6e484f52 and uefi-sheng f8cd5789.
+          Target: Xiaomi Pad 6S Pro 12.4 (sheng), 12 GB RAM + 512 GB, 128 GiB unixnu partition.
+          boot-dualboot-12gb.img: graphical dual-boot selector image; temporary test with fastboot boot first.
+          installation-seed-data.dbr: original persistent Data seed from this build; keep it with the root image.
+          Later assets named unixnu-root.img.gz.part-* are gzip stream split into 1800 MiB pieces in lexical order.
+          EOF
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Sheng dual-boot macOS 27.3 (v1.0.2, 128 GiB, 12 GB)" --notes "Workspace build pinned to UniXNU-sheng v1.0.2. Experimental dual-boot selector; verify on hardware before permanent flashing."
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Sheng dual-boot macOS 27.3 (v1.0.2, 128 GiB, 12 GB)" --notes "Workspace build pinned to UniXNU-sheng v1.0.2. Experimental dual-boot selector; verify on hardware before permanent flashing."
+          fi
+          gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+
       - name: build macOS unixnu root image
         if: inputs.os == 'macos' && inputs.page_size == '16k' && inputs.ram == '12gb'
         env:
@@ -417,15 +445,14 @@ jobs:
             --output unixnu-root.img
           ls -lh unixnu-root.img
           shasum -a 256 unixnu-root.img | tee unixnu-root.img.sha256
+          gzip -1 -c unixnu-root.img | split -b 1800m - unixnu-root.img.gz.part-
+          ls -lh unixnu-root.img.gz.part-* unixnu-root.img.sha256
+          shasum -a 256 unixnu-root.img.gz.part-* > unixnu-root.img.gz.parts.sha256
 
-      - name: unixnu root image
+      - name: publish macOS root image parts to release
         if: inputs.os == 'macos' && inputs.page_size == '16k' && inputs.ram == '12gb'
-        uses: actions/upload-artifact@v4
-        with:
-          name: unixnu-root-macos-16k-${{ inputs.macos_partition_gib }}gib
-          retention-days: 2
-          compression-level: 1
-          if-no-files-found: error
-          path: |
-            unixnu-root.img
-            unixnu-root.img.sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="sheng-dualboot-v1.0.2-macos27.3-128gib"
+          gh release upload "$TAG" unixnu-root.img.sha256 unixnu-root.img.gz.parts.sha256 unixnu-root.img.gz.part-* --repo "$GITHUB_REPOSITORY" --clobber
