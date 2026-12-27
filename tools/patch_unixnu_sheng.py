@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -141,6 +142,14 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
     userdata = board.get("userdata")
     if not isinstance(userdata, dict):
         raise PatchError("board.toml has no [userdata] section")
+    # Local workspace builds of the attached 12 GB + 512 GB tablet set this
+    # override to the real GPT last LBA (128584698). Upstream board.toml only
+    # describes a 232.36 GiB reference range; using it would place unixnu in
+    # the middle of the real userdata partition. CI does not set the variable.
+    last_override = os.environ.get("UNIXNU_DEVICE_USERDATA_LAST_LBA", "").strip()
+    if last_override:
+        userdata = dict(userdata)
+        userdata["last_lba"] = int(last_override)
 
     geometry = compute_geometry(userdata, partition_gib)
     if data_gib is None:
