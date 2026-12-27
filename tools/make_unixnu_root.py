@@ -15,6 +15,7 @@ is verified against the official signed header before the official
 from __future__ import annotations
 
 import argparse
+from decimal import Decimal, InvalidOperation
 import hashlib
 import shlex
 import shutil
@@ -30,10 +31,17 @@ HEADER_STRUCT = struct.Struct("<8s4I2Q16s32s32s32sQ")
 HEADER_MAGIC = b"VROOT01\0"
 
 
-def partition_bytes(gib: int) -> int:
-    if gib < MIN_PARTITION_GIB:
+def partition_bytes(gib) -> int:
+    try:
+        requested = Decimal(str(gib))
+    except InvalidOperation as exc:
+        raise SystemExit(f"invalid --partition-gib value: {gib!r}") from exc
+    if not requested.is_finite() or requested < MIN_PARTITION_GIB:
         raise SystemExit(f"--partition-gib must be at least {MIN_PARTITION_GIB} GiB, got {gib}")
-    return gib << 30
+    size = requested * (1 << 30)
+    if size != size.to_integral_value() or int(size) % (1 << 20):
+        raise SystemExit("--partition-gib must resolve to a whole number of MiB")
+    return int(size)
 
 
 def parse_header(header: bytes) -> dict:
@@ -154,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device", type=Path, default=Path("UniXNU-sheng"), help="UniXNU-sheng checkout (default: ./UniXNU-sheng)")
     parser.add_argument("--os", default="macos-27", help="OS profile passed to unixnu build userdata (default: macos-27)")
     parser.add_argument("--ipsw", help="IPSW path or https URL (default: board/profile IPSW URL)")
-    parser.add_argument("--partition-gib", type=int, help="unixnu GPT partition size in GiB (minimum 64, default 128); output is a full-partition Android sparse image of exactly this logical size")
+    parser.add_argument("--partition-gib", help="unixnu GPT partition size in GiB (minimum 64, default 128; decimal GiB resolving to whole MiB accepted); output is a full-partition Android sparse image of exactly this logical size")
     parser.add_argument("--raw", action="store_true", help="write the raw root image (~16-17 GiB) instead of the full-partition Android sparse image")
     parser.add_argument("--output", type=Path, default=Path("unixnu-root.img"), help="output image path (default: ./unixnu-root.img)")
     parser.add_argument("--vroot-dir", type=Path, help="directory for generated .vroot tables (default: under UniXNU/out)")
